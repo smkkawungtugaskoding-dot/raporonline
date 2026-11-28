@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AroSMK — Aplikasi Rapor Online SMK</title>
+    <link id="gas-favicon" rel="icon" href="<?= initialSchoolLogo || '' ?>" />
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+    <style>
+      body { font-family: 'DM Sans', sans-serif; background: #F6F8FA; color: #0F172A; }
+      h1, h2, h3, h4 { font-family: 'Plus Jakarta Sans', sans-serif; }
+      .tabular { font-variant-numeric: tabular-nums; }
+    </style>
+  </head>
+  <body class="min-h-screen">
+    <div id="app"></div>
+
+    <script>
+      /**
+       * AroSMK Standalone Google Apps Script Frontend (Index.html)
+       * Terhubung langsung ke Code.gs melalui google.script.run
+       */
+      const state = {
+        db: null,
+        user: null,
+        authMode: 'login',
+        sidebarOpen: true,
+        adminTab: 'dashboard',
+        guruTab: 'dashboard',
+        captcha: '',
+        selectedAssignId: '',
+        gradeSubTab: 'ruang_lingkup',
+        lingkupTab: 'sumatif1',
+        akhirTab: 'sts',
+        tahunPelajaran: '2025/2026',
+        semester: 'Ganjil',
+      };
+
+      function genCaptcha() {
+        const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        let out = '';
+        for (let i = 0; i < 5; i++) out += chars[Math.floor(Math.random() * chars.length)];
+        state.captcha = out;
+      }
+
+      function updateFavicon(logoUrl) {
+        const link = document.getElementById('gas-favicon');
+        if (link && logoUrl) link.href = logoUrl;
+      }
+
+      function gasCall(fnName, ...args) {
+        return new Promise((resolve, reject) => {
+          if (typeof google === 'undefined' || !google.script || !google.script.run) {
+            reject(new Error('google.script.run hanya aktif saat dijalankan sebagai Web App Google Apps Script.'));
+            return;
+          }
+          google.script.run
+            .withSuccessHandler(resolve)
+            .withFailureHandler(reject)[fnName](...args);
+        });
+      }
+
+      async function boot() {
+        genCaptcha();
+        try {
+          state.db = await gasCall('getAppState');
+          updateFavicon(state.db.schoolProfile.logoDataUrl);
+        } catch (err) {
+          state.db = {
+            schoolProfile: {
+              namaSekolah: 'SMK Negeri 1 Nusantara',
+              namaKepalaSekolah: 'Drs. H. Ahmad Fauzi, M.Pd',
+              nuptk: '196805141994121002',
+              npsn: '20541289',
+              akreditasi: 'A',
+              kurikulum: 'Kurikulum Merdeka',
+              kodePos: '60245',
+              alamatSekolah: 'Jl. Pendidikan Raya No. 45',
+              telp: '(031) 555-0192',
+              logoDataUrl: '',
+            },
+            students: [],
+            teachers: [],
+            subjects: [],
+            classRooms: [],
+            subjectTeachers: [],
+            homeroomTeachers: [],
+            journals: [],
+            kktpSettings: [],
+            grades: [],
+            attendance: [],
+          };
+        }
+        render();
+      }
+
+      function togglePassword(id) {
+        const el = document.getElementById(id);
+        if (el) el.type = el.type === 'password' ? 'text' : 'password';
+      }
+
+      function drawCaptchaCanvas() {
+        const c = document.getElementById('captchaCanvas');
+        if (!c) return;
+        const ctx = c.getContext('2d');
+        ctx.clearRect(0, 0, c.width, c.height);
+        ctx.fillStyle = '#EEF6F5';
+        ctx.fillRect(0, 0, c.width, c.height);
+        ctx.font = 'bold 20px monospace';
+        ctx.fillStyle = '#0F766E';
+        ctx.fillText(state.captcha.split('').join(' '), 14, 28);
+      }
+
+      function renderLogin() {
+        const p = state.db.schoolProfile;
+        return `
+          <div class="min-h-screen flex items-center justify-center p-4">
+            <div class="w-full max-w-md bg-white rounded-2xl border border-slate-200 p-8 shadow-sm space-y-5">
+              <div class="flex items-center gap-3">
+                ${p.logoDataUrl ? `<img src="${p.logoDataUrl}" class="w-12 h-12 rounded-xl object-contain border border-slate-200 p-1" />` : ''}
+                <div>
+                  <p class="text-xs font-semibold text-teal-700">Aplikasi Rapor Online SMK</p>
+                  <h1 class="text-lg font-bold">${p.namaSekolah || 'AroSMK'}</h1>
+                </div>
+              </div>
+              <div class="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl text-xs font-semibold">
+                <button onclick="state.authMode='login';genCaptcha();render();" class="py-2 rounded-lg ${state.authMode==='login'?'bg-white shadow-sm':'text-slate-600'}">Masuk</button>
+                <button onclick="state.authMode='register';genCaptcha();render();" class="py-2 rounded-lg ${state.authMode==='register'?'bg-white shadow-sm':'text-slate-600'}">Pengguna Baru</button>
+              </div>
+              <form onsubmit="handleAuthSubmit(event)" class="space-y-3" autocomplete="off">
+                ${state.authMode === 'register' ? `
+                <div>
+                  <label class="block text-xs font-semibold mb-1">Role</label>
+                  <select id="authRole" class="w-full h-10 px-3 rounded-xl border border-slate-200 text-sm bg-white">
+                    <option value="admin">Admin</option>
+                    <option value="guru">Guru</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold mb-1">Nama Lengkap</label>
+                  <input id="authFullName" type="text" required class="w-full h-10 px-3 rounded-xl border border-slate-200 text-sm" />
+                </div>` : ''}
+                <div>
+                  <label class="block text-xs font-semibold mb-1">Username</label>
+                  <input id="authUsername" type="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Masukkan username" required class="w-full h-10 px-3 rounded-xl border border-slate-200 text-sm" />
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold mb-1">Password</label>
+                  <div class="relative">
+                    <input id="authPassword" type="password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Masukkan password" required class="w-full h-10 pl-3 pr-16 rounded-xl border border-slate-200 text-sm" />
+                    <button type="button" onclick="togglePassword('authPassword')" class="absolute right-2 top-2 text-xs font-semibold text-teal-700 px-2 py-1">Lihat</button>
+                  </div>
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold mb-1">Captcha Keamanan</label>
+                  <div class="flex items-center gap-2">
+                    <canvas id="captchaCanvas" width="145" height="40" class="rounded-lg border border-slate-200"></canvas>
+                    <button type="button" onclick="genCaptcha();drawCaptchaCanvas();" class="px-3 h-10 rounded-lg border border-slate-200 text-xs">Refresh</button>
+                    <input id="authCaptcha" type="text" required placeholder="Kode" class="flex-1 h-10 px-3 rounded-lg border border-slate-200 text-sm uppercase" />
+                  </div>
+                </div>
+                <button type="submit" class="w-full h-10 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold">
+                  ${state.authMode === 'login' ? 'Masuk Aplikasi' : 'Simpan & Daftar Baru'}
+                </button>
+              </form>
+            </div>
+          </div>
+        `;
+      }
+
+      async function handleAuthSubmit(e) {
+        e.preventDefault();
+        const username = document.getElementById('authUsername').value.trim();
+        const password = document.getElementById('authPassword').value;
+        const captchaVal = document.getElementById('authCaptcha').value.trim().toUpperCase();
+        if (captchaVal !== state.captcha) {
+          alert('Captcha tidak sesuai.');
+          genCaptcha();
+          drawCaptchaCanvas();
+          return;
+        }
+        if (state.authMode === 'register') {
+          const role = document.getElementById('authRole').value;
+          const fullName = document.getElementById('authFullName').value.trim();
+          const res = await gasCall('registerUser', username, password, role, fullName);
+          if (!res.ok) { alert(res.error); return; }
+          state.authMode = 'login';
+          genCaptcha();
+          render();
+          return;
+        }
+        const res = await gasCall('loginUser', username, password, '');
+        if (!res.ok) { alert(res.error); return; }
+        state.user = {
+          ...res.user,
+          loginTime: new Date().toLocaleString('id-ID', {
+            weekday: 'long',
+            year: 'numeric',
+            month: 'long',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          }),
+        };
+        document.getElementById('authUsername').value = '';
+        document.getElementById('authPassword').value = '';
+        render();
+      }
+
+      function handleLogout() {
+        state.user = null;
+        genCaptcha();
+        render();
+      }
+
+      function renderShell() {
+        const p = state.db.schoolProfile;
+        const isAdmin = state.user.role === 'admin';
+        const homeroom = !isAdmin
+          ? state.db.homeroomTeachers.find(h => String(h.namaGuru).toLowerCase() === String(state.user.fullName).toLowerCase())
+          : null;
+
+        return `
+          <div class="min-h-screen flex">
+            ${state.sidebarOpen ? `
+            <aside class="w-64 bg-white border-r border-slate-200 flex flex-col shrink-0">
+              <div class="p-4 border-b border-slate-100 flex items-center gap-3">
+                ${p.logoDataUrl ? `<img src="${p.logoDataUrl}" class="w-10 h-10 object-contain rounded-lg border p-1" />` : ''}
+                <div class="min-w-0">
+                  <div class="text-xs font-bold text-teal-800">AroSMK</div>
+                  <div class="text-xs font-semibold truncate">${p.namaSekolah || ''}</div>
+                </div>
+              </div>
+              <div class="p-4 border-b border-slate-100 bg-slate-50">
+                <div class="text-xs text-slate-500">${isAdmin ? 'Admin' : 'Guru Terdaftar'}</div>
+                <div class="text-sm font-bold truncate">${state.user.fullName}</div>
+              </div>
+              <nav class="flex-1 p-3 space-y-1 text-sm">
+                ${isAdmin ? `
+                  <button onclick="state.adminTab='dashboard';render()" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-100">Dashboard</button>
+                  <button onclick="state.adminTab='siswa';render()" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-100">Menu Siswa (${state.db.students.length})</button>
+                  <button onclick="state.adminTab='guru';render()" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-100">Menu Guru (${state.db.teachers.length})</button>
+                  <button onclick="state.adminTab='mapel';render()" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-100">Guru Mata Pelajaran</button>
+                  <button onclick="state.adminTab='wali';render()" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-100">Wali Kelas</button>
+                  <button onclick="state.adminTab='profil';render()" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-100">Setting Profil</button>
+                ` : `
+                  <button onclick="state.guruTab='dashboard';render()" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-100">Dashboard</button>
+                  <button onclick="state.guruTab='jurnal';render()" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-100">Jurnal Pembelajaran</button>
+                  <button onclick="state.guruTab='penilaian';render()" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-100">Data Penilaian</button>
+                  ${homeroom ? `
+                    <button onclick="state.guruTab='absensi';render()" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-100">Menu Absensi</button>
+                    <button onclick="state.guruTab='cetak_absen';render()" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-100">Cetak Absen Siswa</button>
+                    <button onclick="state.guruTab='cetak_rapor';render()" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-100">Cetak Rapor</button>
+                  ` : ''}
+                `}
+              </nav>
+              <div class="p-3 border-t border-slate-100">
+                <button onclick="handleLogout()" class="w-full text-left px-3 py-2 rounded-lg text-rose-700 font-semibold hover:bg-rose-50">Keluar Aplikasi</button>
+              </div>
+            </aside>` : ''}
+            <div class="flex-1 flex flex-col">
+              <header class="h-14 bg-white border-b border-slate-200 px-4 flex items-center justify-between">
+                <button onclick="state.sidebarOpen=!state.sidebarOpen;render()" class="px-3 py-1.5 rounded-lg border border-slate-200 text-sm font-bold">☰</button>
+                <span class="text-xs text-slate-600">${p.namaSekolah} · ${p.kurikulum}</span>
+              </header>
+              <main class="p-6 max-w-6xl w-full mx-auto">
+                <div class="bg-white rounded-2xl border border-slate-200 p-6">
+                  <h2 class="text-xl font-bold">Hi, ${state.user.fullName}!</h2>
+                  <p class="text-xs text-slate-500 mt-1">Waktu Login: ${state.user.loginTime}</p>
+                  <p class="text-sm text-slate-600 mt-3">Total Siswa: <strong>${state.db.students.length}</strong> · Total Guru: <strong>${state.db.teachers.length}</strong> · Tersinkron dengan Google Spreadsheet.</p>
+                </div>
+              </main>
+            </div>
+          </div>
+        `;
+      }
+
+      function render() {
+        const root = document.getElementById('app');
+        if (!state.user) {
+          root.innerHTML = renderLogin();
+          drawCaptchaCanvas();
+        } else {
+          root.innerHTML = renderShell();
+        }
+      }
+
+      boot();
+    </script>
+  </body>
+</html>

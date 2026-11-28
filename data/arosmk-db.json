@@ -1,0 +1,25 @@
+{
+  "users": [],
+  "schoolProfile": {
+    "namaSekolah": "",
+    "namaKepalaSekolah": "",
+    "nuptk": "",
+    "npsn": "",
+    "akreditasi": "A",
+    "kurikulum": "Kurikulum Merdeka",
+    "kodePos": "",
+    "alamatSekolah": "",
+    "telp": "",
+    "logoDataUrl": ""
+  },
+  "students": [],
+  "teachers": [],
+  "subjects": [],
+  "classRooms": [],
+  "subjectTeachers": [],
+  "homeroomTeachers": [],
+  "journals": [],
+  "kktpSettings": [],
+  "grades": [],
+  "attendance": []
+}
